@@ -2,16 +2,19 @@ import logging
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from urllib.parse import quote
+
 from django.contrib import messages
 from django.db import IntegrityError
 from django.db.models import Q
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.http import require_POST
 
 from .emails import send_application_email, send_status_email, send_welcome_email
 from .models import Application, Job, User
 from .security import hash_password, verify_password
-from .storage import cv_url, save_cv
+from .storage import cv_url, load_cv, save_cv, supabase_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -195,12 +198,22 @@ def my_applications(request):
     return render(request, "my_applications.html", {"applications": rows, "user": user})
 
 
-def _cv_redirect(request, cv_path, fallback):
-    link = cv_url(cv_path)
-    if not link:
+def _cv_response(request, cv_path, fallback):
+    if supabase_enabled():
+        link = cv_url(cv_path)
+        if not link:
+            messages.error(request, "CV file is not available right now.")
+            return redirect(fallback)
+        return redirect(link)
+    stored = load_cv(cv_path)
+    if not stored:
         messages.error(request, "CV file is not available right now.")
         return redirect(fallback)
-    return redirect(link)
+    data, content_type = stored
+    filename = cv_path.rsplit("/", 1)[-1]
+    response = HttpResponse(data, content_type=content_type)
+    response["Content-Disposition"] = f"inline; filename=\"{quote(filename)}\""
+    return response
 
 
 def view_user_cv(request, user_id):
@@ -214,7 +227,7 @@ def view_user_cv(request, user_id):
     if not owner or not owner.cv:
         messages.error(request, "No CV uploaded.")
         return redirect("profile")
-    return _cv_redirect(request, owner.cv, "profile")
+    return _cv_response(request, owner.cv, "profile")
 
 
 def view_application_cv(request, application_id):
@@ -228,7 +241,7 @@ def view_application_cv(request, application_id):
     if user.role != "admin" and application.candidate_id != user.id:
         messages.error(request, "You cannot view this CV.")
         return redirect("home")
-    return _cv_redirect(request, application.cv, "my_applications")
+    return _cv_response(request, application.cv, "my_applications")
 
 
 def admin_required(request):

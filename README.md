@@ -7,14 +7,13 @@
 - Apply to jobs and track application status
 - Admin dashboard, job publishing/archiving and application review
 - Designed HTML emails: welcome email on registration, confirmation email on job application and status update emails
-- Supabase Postgres tables: `users`, `jobs`, `applications`
-- Supabase Storage bucket `cvs` for private CV files (signed links, valid for 1 hour)
+- Supabase Postgres tables: `users`, `jobs`, `applications`, `cv_files` (CV PDF bytes, readable only by the owner or an admin)
 
 ## Architecture
 - Django handles routing, templates, sessions and forms.
 - All application and account records are stored in Supabase Postgres (Django ORM).
-- CV PDF files are stored in Supabase Storage when `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` are set. The bucket `cvs` is private and is created automatically on the first upload.
-- Without those two variables, CV files fall back to local `media/cvs/` (for local testing only; files do not persist on Vercel).
+- CV PDF files are stored in the Supabase Postgres table `cv_files` by default. This needs only `DATABASE_URL`, and the table is created automatically on the first upload.
+- If `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` are set, CV files go to the private Supabase Storage bucket `cvs` instead, with signed links that last 1 hour.
 - Django sessions use signed cookies.
 
 ## Setup (Windows)
@@ -31,8 +30,6 @@
 4. Copy `.env.example` to `.env` and set:
    - `DATABASE_URL` — Supabase Postgres connection string (use the pooler URL on Vercel).
    - `SECRET_KEY` — a unique secret string.
-   - `SUPABASE_URL` — Supabase Project URL (Project Settings → API).
-   - `SUPABASE_SERVICE_KEY` — Supabase secret key (`sb_secret_...`) or legacy `service_role` key. Keep it secret; it bypasses row security.
    - For real email delivery, set `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` (Gmail App Password) and `DEFAULT_FROM_EMAIL`.
      If `EMAIL_HOST_USER` is empty, emails are printed in the runserver console instead of being sent.
 5. Create an admin account from the project folder:
@@ -50,17 +47,16 @@ Add these Environment Variables in the Vercel project settings:
 - `DATABASE_URL` (Supabase pooler connection string, with SSL)
 - `SECRET_KEY`
 - `DEBUG` = `False`
-- `SUPABASE_URL`
-- `SUPABASE_SERVICE_KEY`
+- (Optional) `SUPABASE_URL` and `SUPABASE_SERVICE_KEY` only if you want CVs in Supabase Storage instead of the `cv_files` table.
 
 Then push the code. Vercel redeploys automatically.
 
-## Move old local CVs to Supabase
+## Move old local CVs to the database
 If the database has CV paths and the PDF files are still in `media/cvs/` on your computer, run once:
 ```powershell
-py upload_cvs_to_supabase.py
+py migrate_cvs_to_db.py
 ```
-This uploads every old CV to the private `cvs` bucket. The stored paths do not change.
+This copies every old CV into the `cv_files` table. The stored paths do not change. (If you use Supabase Storage instead, run `py upload_cvs_to_supabase.py`.)
 
 ## Admin account
 Use `/login/` with the admin email/password you created. Then open `/admin-panel/`.

@@ -5,8 +5,7 @@ import urllib.parse
 import urllib.request
 
 from django.conf import settings
-from django.core.files.base import ContentFile
-from django.core.files.storage import FileSystemStorage
+from django.db import connection
 from django.utils.text import get_valid_filename
 
 logger = logging.getLogger(__name__)
@@ -14,10 +13,73 @@ logger = logging.getLogger(__name__)
 BUCKET = "cvs"
 CV_FOLDER = "cvs"
 SIGNED_URL_SECONDS = 3600
+PDF_TYPE = "application/pdf"
+
+_table_ready = False
 
 
 def supabase_enabled():
     return bool(settings.SUPABASE_URL and settings.SUPABASE_SERVICE_KEY)
+
+
+def ensure_cv_table():
+    """Create the cv_files table in Postgres when it does not exist yet."""
+    global _table_ready
+    if _table_ready:
+        return
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS cv_files (
+                path varchar(500) PRIMARY KEY,
+                data bytea NOT NULL,
+                content_type varchar(100) NOT NULL DEFAULT 'application/pdf',
+                updated_at timestamptz NOT NULL DEFAULT now()
+            )
+            """
+        )
+    _table_ready = True
+
+
+def save_cv_to_db(cv_path, data, content_type=PDF_TYPE):
+    ensure_cv_table()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO cv_files (path, data, content_type, updated_at)
+            VALUES (%s, %s, %s, now())
+            ON CONFLICT (path) DO UPDATE
+            SET data = EXCLUDED.data,
+                content_type = EXCLUDED.content_type,
+                updated_at = now()
+            """,
+            [cv_path, data, content_type],
+        )
+
+
+def load_cv(cv_path):
+    """Return (bytes, content_type) for a stored CV, or None when missing."""
+    if not cv_path:
+        return None
+    try:
+        ensure_cv_table()
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT data, content_type FROM cv_files WHERE path = %s",
+                [cv_path],
+            )
+            row = cursor.fetchone()
+    except Exception:
+        logger.exception("Could not read CV %s from the database", cv_path)
+        row = None
+    if row:
+        data = bytes(row[0])
+        return data, row[1] or PDF_TYPE
+    # Local files under media/cvs are still used as a fallback for old files.
+    local_file = settings.MEDIA_ROOT / cv_path
+    if local_file.is_file():
+        return local_file.read_bytes(), PDF_TYPE
+    return None
 
 
 def _headers(extra=None):
@@ -57,7 +119,7 @@ def ensure_bucket():
             "name": BUCKET,
             "public": False,
             "file_size_limit": 5 * 1024 * 1024,
-            "allowed_mime_types": ["application/pdf"],
+            "allowed_mime_types": [PDF_TYPE],
         }
     ).encode()
     try:
@@ -75,7 +137,7 @@ def upload_file(cv_path, data):
         f"/object/{BUCKET}/{urllib.parse.quote(cv_path, safe='/')}",
         data=data,
         headers={
-            "Content-Type": "application/pdf",
+            "Content-Type": PDF_TYPE,
             "x-upsert": "true",
             "Cache-Control": "3600",
         },
@@ -89,18 +151,15 @@ def save_cv(user_id, cv_file):
     data = cv_file.read()
     if supabase_enabled():
         upload_file(cv_path, data)
-        return cv_path
-    storage = FileSystemStorage(location=settings.MEDIA_ROOT / CV_FOLDER)
-    saved_name = storage.save(filename, ContentFile(data))
-    return f"{CV_FOLDER}/{saved_name}"
+    else:
+        save_cv_to_db(cv_path, data)
+    return cv_path
 
 
 def cv_url(cv_path):
-    """Return a short-lived link to a private CV, or an empty string on error."""
-    if not cv_path:
+    """Return a short-lived link to a private CV in Supabase Storage."""
+    if not cv_path or not supabase_enabled():
         return ""
-    if not supabase_enabled():
-        return f"{settings.MEDIA_URL}{cv_path}"
     body = json.dumps({"expiresIn": SIGNED_URL_SECONDS}).encode()
     try:
         raw = _request(
