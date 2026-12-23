@@ -18,6 +18,11 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 
 # Supabase Storage keeps CV files on Vercel (local disk is not persistent there).
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+if not SUPABASE_URL and DATABASE_URL:
+    # Supabase pooler user looks like postgres.<project_ref>; use it to find the project URL.
+    _match = __import__("re").search(r"postgres\.([a-z0-9]+)", DATABASE_URL)
+    if _match:
+        SUPABASE_URL = f"https://{_match.group(1)}.supabase.co"
 SUPABASE_SERVICE_KEY = (
     os.getenv("SUPABASE_SERVICE_KEY")
     or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
@@ -58,11 +63,15 @@ TEMPLATES = [{
     "APP_DIRS": True,
     "OPTIONS": {"context_processors": [
         "django.template.context_processors.request",
+        "django.contrib.messages.context_processors.messages",
     ]},
 }]
 WSGI_APPLICATION = "jobify.wsgi.application"
 # Django sessions are stored in signed cookies; application data is in Supabase Postgres.
 SESSION_ENGINE = "django.contrib.sessions.backends.signed_cookies"
+# Keep flash messages in the session so they show on the page that renders them
+# (with the default cookie storage, messages only show after a redirect).
+MESSAGE_STORAGE = "django.contrib.messages.storage.session.SessionStorage"
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Asia/Karachi"
 USE_I18N = True
