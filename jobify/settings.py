@@ -1,8 +1,9 @@
 import os
 from pathlib import Path
-from dotenv import load_dotenv
+
 import dj_database_url
-import os
+from dotenv import load_dotenv
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
@@ -14,6 +15,15 @@ ALLOWED_HOSTS = [
     ".vercel.app",
 ]
 DATABASE_URL = os.getenv("DATABASE_URL")
+
+# Supabase Storage keeps CV files on Vercel (local disk is not persistent there).
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_SERVICE_KEY = (
+    os.getenv("SUPABASE_SERVICE_KEY")
+    or os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    or os.getenv("SUPABASE_KEY")
+    or ""
+).strip()
 
 DATABASES = {
     "default": dj_database_url.parse(
@@ -51,7 +61,7 @@ TEMPLATES = [{
     ]},
 }]
 WSGI_APPLICATION = "jobify.wsgi.application"
-# Django sessions are stored in signed cookies; application data is in MongoDB.
+# Django sessions are stored in signed cookies; application data is in Supabase Postgres.
 SESSION_ENGINE = "django.contrib.sessions.backends.signed_cookies"
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Asia/Karachi"

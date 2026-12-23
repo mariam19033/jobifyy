@@ -1,18 +1,19 @@
+import logging
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from django.conf import settings
 from django.contrib import messages
-from django.core.files.storage import FileSystemStorage
 from django.db import IntegrityError
 from django.db.models import Q
 from django.shortcuts import redirect, render
-from django.utils.text import get_valid_filename
 from django.views.decorators.http import require_POST
 
 from .emails import send_application_email, send_status_email, send_welcome_email
 from .models import Application, Job, User
 from .security import hash_password, verify_password
+from .storage import cv_url, save_cv
+
+logger = logging.getLogger(__name__)
 
 
 def new_id():
@@ -130,9 +131,12 @@ def profile(request):
             if cv.size > 5 * 1024 * 1024 or not cv.name.lower().endswith(".pdf"):
                 messages.error(request, "CV must be a PDF file smaller than 5 MB.")
                 return render(request, "profile.html", {"user": user})
-            fs = FileSystemStorage(location=settings.MEDIA_ROOT / "cvs")
-            filename = fs.save(get_valid_filename(f"{user.id}_{cv.name}"), cv)
-            user.cv = "cvs/" + filename
+            try:
+                user.cv = save_cv(user.id, cv)
+            except Exception:
+                logger.exception("CV upload failed for user %s", user.id)
+                messages.error(request, "CV upload failed. Please try again.")
+                return render(request, "profile.html", {"user": user})
         user.save()
         messages.success(request, "Your profile has been updated.")
         return redirect("profile")
@@ -189,6 +193,42 @@ def my_applications(request):
         return redirect("login")
     rows = list(Application.objects.filter(candidate_id=user.id).order_by("-created_at"))
     return render(request, "my_applications.html", {"applications": rows, "user": user})
+
+
+def _cv_redirect(request, cv_path, fallback):
+    link = cv_url(cv_path)
+    if not link:
+        messages.error(request, "CV file is not available right now.")
+        return redirect(fallback)
+    return redirect(link)
+
+
+def view_user_cv(request, user_id):
+    user = current_user(request)
+    if not user:
+        return redirect("login")
+    if user.id != user_id and user.role != "admin":
+        messages.error(request, "You cannot view this CV.")
+        return redirect("home")
+    owner = User.objects.filter(id=user_id).first()
+    if not owner or not owner.cv:
+        messages.error(request, "No CV uploaded.")
+        return redirect("profile")
+    return _cv_redirect(request, owner.cv, "profile")
+
+
+def view_application_cv(request, application_id):
+    user = current_user(request)
+    if not user:
+        return redirect("login")
+    application = Application.objects.filter(id=application_id).first()
+    if not application or not application.cv:
+        messages.error(request, "No CV found for this application.")
+        return redirect("home")
+    if user.role != "admin" and application.candidate_id != user.id:
+        messages.error(request, "You cannot view this CV.")
+        return redirect("home")
+    return _cv_redirect(request, application.cv, "my_applications")
 
 
 def admin_required(request):

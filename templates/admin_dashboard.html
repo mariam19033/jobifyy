@@ -45,7 +45,7 @@
       <div class="application-row app-row">
         <div>
           <h3>{{ a.candidate_name }} — {{ a.job_title }}</h3>
-          <p class="muted">{{ a.candidate_email }} · <a href="/media/{{ a.cv }}" target="_blank" rel="noopener">View CV</a></p>
+          <p class="muted">{{ a.candidate_email }}{% if a.cv %} · <a href="/cv/application/{{ a.id }}/" target="_blank" rel="noopener">View CV</a>{% endif %}</p>
           <span class="status">{{ a.status }}</span>
         </div>
         <div class="status-actions">

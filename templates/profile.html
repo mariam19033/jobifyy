@@ -23,7 +23,7 @@
         <button class="btn full">Save profile</button>
       </form>
       {% if user.cv %}
-        <p class="success">CV uploaded: <a href="/media/{{ user.cv }}" target="_blank" rel="noopener">View CV</a></p>
+        <p class="success">CV uploaded: <a href="/cv/user/{{ user.id }}/" target="_blank" rel="noopener">View CV</a></p>
       {% endif %}
     </div>
   </section>
